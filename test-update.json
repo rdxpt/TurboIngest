@@ -1,0 +1,10 @@
+﻿[
+  {
+    "eventId": "E-1",
+    "eventTime": "2026-01-20T10:00:00.000Z",
+    "receivedTime": "2026-01-20T10:00:01.000Z",
+    "machineId": "M-001",
+    "durationMs": 5000,
+    "defectCount": 5
+  }
+]
