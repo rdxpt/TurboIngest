@@ -125,4 +125,150 @@ public class EventController {
         });
         return result[0];
     }
+    
+    @GetMapping("/stats")
+    public Map<String, Object> getStats(
+        @RequestParam String machineId,
+        @RequestParam String start,
+        @RequestParam String end
+    ){
+        System.out.println("Stats Request - Machine: " + machineId + ", Start: " + start + ", End: " + end);
+
+        try{
+            Instant startTime = Instant.parse(start);
+            Instant endTime = Instant.parse(end);
+
+            // Calculate Window Duration in hours
+            double windowHours = (endTime.getEpochSecond() - startTime.getEpochSecond()) / 3600.0;
+
+            int eventsCount = 0;
+            int defectsCount = 0;
+
+            for(Event event : InMemoryStore.DB.values()){
+                if(!event.getMachineId().equals(machineId)) continue;
+                Instant eventTime = Instant.parse(event.getEventTime());
+                if(eventTime.isBefore(startTime) || eventTime.isAfter(endTime)) continue;
+
+                eventsCount++;
+
+                Integer eventDefects = event.getDefectCount();
+                if(eventDefects != null && eventDefects != -1){
+                    defectsCount += eventDefects;
+                }
+            }
+
+            double avgDefectRate = windowHours > 0 ? defectsCount / windowHours : 0.0;
+
+            String status = avgDefectRate < 2.0 ? "Healthy" : "Warning";
+
+            Map<String, Object> response = new HashMap<>();
+            response.put("machineId", machineId);
+            response.put("start", start);
+            response.put("end", end);
+            response.put("eventsCount", eventsCount);
+            response.put("defectsCount", defectsCount);
+            response.put("avgDefectRate", Math.round(avgDefectRate * 100.0) / 100.0);
+            response.put("status", status);
+
+            System.out.println("Results - Events: " + eventsCount + ", Defects: " + defectsCount + ", Rate: " + avgDefectRate);
+
+            return response;
+        }catch(Exception e){
+            System.out.println("Error Processing stats: " + e.getMessage());
+            Map<String, Object> errorResponse = new HashMap<>();
+            errorResponse.put("error", "invalid paramters: "+e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    // Helper functions to imitate factoryId & LineId
+
+    private String getFactoryForMachine(String machineId){
+        return "F01"; // Mocked a map
+    }
+    private String getLineForMachine(String machineId){
+        if(machineId.hashCode() % 2 == 0) return "Line-1";
+        else return "Line-2";
+    }
+    private static class LineStatsAccumulator {
+        long totalDefects = 0;
+        long eventCount = 0;
+    }
+
+    @GetMapping("/stats/top-defect-lines")
+    public List<Map<String, Object>> topDefectLines(
+        @RequestParam(defaultValue = "F01") String factoryId,
+        @RequestParam String start,
+        @RequestParam String end,
+        @RequestParam(defaultValue = "10") int limit
+    ){
+        System.out.println("Stats top defect lines reques - factory: " + factoryId + ", start: " + start + ", end: " + end + ", limit: " + limit);
+        
+        try{
+            Instant startTime = Instant.parse(start);
+            Instant endTime = Instant.parse(end);
+
+            Map<String, LineStatsAccumulator> tempStats = new HashMap<>();
+            
+            for(Event event : InMemoryStore.DB.values()){
+                String currentFactory = getFactoryForMachine(event.getMachineId());
+                if(!currentFactory.equals(factoryId)) continue;
+
+                Instant eventTime = Instant.parse(event.getEventTime());
+                if(eventTime.isBefore(startTime) || eventTime.isAfter(endTime)) continue;
+
+                String lineId = getLineForMachine(event.getMachineId());
+
+                LineStatsAccumulator stats = tempStats.computeIfAbsent(lineId, k -> new LineStatsAccumulator());
+                stats.eventCount++;
+                if(event.getDefectCount()!=null && event.getDefectCount()!=-1){
+                    stats.totalDefects += event.getDefectCount();
+                }
+            }
+
+            List<Map<String, Object>> responseList = new ArrayList<>();
+
+            for(Map.Entry<String, LineStatsAccumulator> entry : tempStats.entrySet()){
+                String lineId = entry.getKey();
+                LineStatsAccumulator stats = entry.getValue();
+
+                double defectsPercent = 0.0;
+                if(stats.eventCount>0){
+                    defectsPercent = (stats.totalDefects * 100.0) / stats.eventCount;
+                    defectsPercent = Math.round(defectsPercent*100.0)/100.0;
+                }
+
+                Map<String, Object> lineData = new HashMap<>();
+                lineData.put("lineId", lineId);
+                lineData.put("totalDefects", stats.totalDefects);
+                lineData.put("eventCount", stats.eventCount);
+                lineData.put("defectsPercent", defectsPercent);
+
+                responseList.add(lineData);
+            }
+
+            responseList.sort((a, b) -> {
+                Long defectsA = (Long) a.get("totalDefects");
+                Long defectsB = (Long) b.get("totalDefects");
+                return defectsB.compareTo(defectsA);
+            });
+
+            if(responseList.size() > limit){
+                responseList = responseList.subList(0, limit);
+            }
+
+            System.out.println("Returning top " + responseList.size() + " defect lines");
+            return responseList;
+
+        } catch (Exception e){
+            System.out.println("Error processing stats (Top Defect Lines): " + e.getMessage());
+            e.printStackTrace();
+
+            List<Map<String, Object>> errorResponse = new ArrayList<>();
+            Map<String, Object> error = new HashMap<>();
+            error.put("error","Error processing stats (Top Defect Lines): " + e.getMessage());
+            errorResponse.add(error);
+            return errorResponse;
+        }
+    }
 }
