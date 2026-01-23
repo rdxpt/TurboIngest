@@ -11,12 +11,21 @@ import java.util.*;
 @RestController
 @RequestMapping("/events")
 
+/**
+ * REST endpoints for ingesting events and computing simple stats.
+ */
 public class EventController {
 
-    //validation constants
+    // Validation constants (keep server-side rules in one place)
     private static final long MAX_DURATION_MS = 6*60*60*1000;
     private static final long FUTURE_THRESHOLD_MINUTES = 15;
 
+    /**
+     * Ingests a batch of events.
+     *
+     * <p>For each event we set a server-side received time, validate it, then either:
+     * accept (new), dedupe (exact same payload), or update (newer receivedTime wins).</p>
+     */
     @PostMapping("/batch")
     public Map<String, Object> ingestBatch(@RequestBody List<Event> events){
         int accepted = 0;
@@ -93,6 +102,8 @@ public class EventController {
 
     private String processEvent(Event event){
         final String[] result = new String[1];
+        // Atomic upsert on the per-eventId key (thread-safe under concurrency).
+        // We use a 1-element array because lambdas need effectively-final captures.
         InMemoryStore.DB.compute(event.getEventId(), (id, existingEvent) -> {
             // Case 1 : New Event
             if(existingEvent == null){
@@ -126,6 +137,9 @@ public class EventController {
         return result[0];
     }
     
+    /**
+     * Returns basic stats for a machine in a time window.
+     */
     @GetMapping("/stats")
     public Map<String, Object> getStats(
         @RequestParam String machineId,
@@ -147,7 +161,7 @@ public class EventController {
             for(Event event : InMemoryStore.DB.values()){
                 if(!event.getMachineId().equals(machineId)) continue;
                 Instant eventTime = Instant.parse(event.getEventTime());
-                if(eventTime.isBefore(startTime) || eventTime.isAfter(endTime)) continue;
+                if(eventTime.isBefore(startTime) || !eventTime.isBefore(endTime)) continue;
 
                 eventsCount++;
 
@@ -181,7 +195,8 @@ public class EventController {
         }
     }
 
-    // Helper functions to imitate factoryId & LineId
+    // Helper functions to emulate factoryId & lineId mapping.
+    // In a real system these would likely come from a config/database/service.
 
     private String getFactoryForMachine(String machineId){
         return "F01"; // Mocked a map
@@ -195,6 +210,9 @@ public class EventController {
         long eventCount = 0;
     }
 
+    /**
+     * Returns the top lines by total defects for a factory within a time window.
+     */
     @GetMapping("/stats/top-defect-lines")
     public List<Map<String, Object>> topDefectLines(
         @RequestParam(defaultValue = "F01") String factoryId,
@@ -215,7 +233,7 @@ public class EventController {
                 if(!currentFactory.equals(factoryId)) continue;
 
                 Instant eventTime = Instant.parse(event.getEventTime());
-                if(eventTime.isBefore(startTime) || eventTime.isAfter(endTime)) continue;
+                if(eventTime.isBefore(startTime) || !eventTime.isBefore(endTime)) continue;
 
                 String lineId = getLineForMachine(event.getMachineId());
 
